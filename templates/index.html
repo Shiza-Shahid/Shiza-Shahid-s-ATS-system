@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SmartScreen – AI CV Evaluator</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet" />
+    <!-- Font Awesome 6 (Free) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+    <!-- Loading Overlay -->
+    <div id="loadingOverlay" style="display: none;">
+        <div class="loader-container">
+            <div class="loader"></div>
+            <p class="loader-text">Screening in progress…</p>
+        </div>
+    </div>
+
+    <div class="container glass">
+        <!-- ========== HEADER ========== -->
+        <header class="header">
+            <div class="header-left">
+                <div class="logo"><i class="fas fa-brain"></i> SmartScreen</div>
+                <span class="tagline">AI‑powered CV screening</span>
+            </div>
+            <button class="theme-toggle" id="themeToggle" aria-label="Toggle theme">
+                <i class="fas fa-moon" id="themeIcon"></i>
+                <span id="themeLabel">Dark</span>
+            </button>
+        </header>
+
+        <!-- ========== HERO ========== -->
+        <section class="hero glass-card">
+            <h2>Automate your candidate screening</h2>
+            <p>
+                Upload a ZIP of CVs and a Word document with your hiring criteria.
+                Our AI will evaluate each CV and sort them into <strong>Accepted</strong>,
+                <strong>Doubtful</strong> (needs human review), or <strong>Rejected</strong>.
+            </p>
+        </section>
+
+        <!-- ========== UPLOAD FORM ========== -->
+        <form id="uploadForm" enctype="multipart/form-data">
+            <div class="steps">
+                <!-- Step 1 -->
+                <div class="step glass-card">
+                    <div class="step-number">1</div>
+                    <div class="step-content">
+                        <h3><i class="fas fa-file-zipper"></i> Upload CVs (ZIP)</h3>
+                        <p>Select a ZIP archive containing all CVs in <strong>PDF</strong> format.</p>
+                        <div class="file-upload-wrapper">
+                            <label for="zipfile" class="file-label glass">
+                                <i class="fas fa-folder-open"></i>
+                                <span>Choose ZIP file</span>
+                                <input type="file" id="zipfile" name="zipfile" accept=".zip" required />
+                            </label>
+                            <span class="file-name" id="zipFileName">No file chosen</span>
+                        </div>
+                        <div class="hint"><i class="fas fa-info-circle"></i> The ZIP can contain subfolders; all PDFs will be processed.</div>
+                    </div>
+                </div>
+
+                <!-- Step 2 -->
+                <div class="step glass-card">
+                    <div class="step-number">2</div>
+                    <div class="step-content">
+                        <h3><i class="fas fa-file-word"></i> Upload Requirements (DOCX)</h3>
+                        <p>Provide a Word document that clearly states the required <strong>degree level</strong>, <strong>qualification/major</strong>, and <strong>years of experience</strong>.</p>
+                        <div class="file-upload-wrapper">
+                            <label for="reqfile" class="file-label glass">
+                                <i class="fas fa-file-alt"></i>
+                                <span>Choose DOCX file</span>
+                                <input type="file" id="reqfile" name="reqfile" accept=".docx" required />
+                            </label>
+                            <span class="file-name" id="reqFileName">No file chosen</span>
+                        </div>
+                        <div class="hint"><i class="fas fa-lightbulb"></i> Example: “We need a Master’s degree in Computer Science and 5+ years of experience.”</div>
+                    </div>
+                </div>
+
+                <!-- Step 3 -->
+                <div class="step glass-card">
+                    <div class="step-number">3</div>
+                    <div class="step-content">
+                        <h3><i class="fas fa-rocket"></i> Start Screening</h3>
+                        <p>Once both files are uploaded, click the button below. The process may take a few minutes depending on the number of CVs.</p>
+                        <button type="submit" class="btn glow" id="startBtn">
+                            <i class="fas fa-play"></i> Start Screening
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </form>
+
+        <!-- ========== RESULTS AREA ========== -->
+        <div id="resultsArea" style="display: none;">
+            <!-- Stats -->
+            <div class="stats" id="statsRow">
+                <div class="stat-card glass-card accepted">
+                    <div class="stat-number" id="acceptedCount">0</div>
+                    <div class="stat-label"><i class="fas fa-check-circle"></i> Accepted</div>
+                </div>
+                <div class="stat-card glass-card manual">
+                    <div class="stat-number" id="manualCount">0</div>
+                    <div class="stat-label"><i class="fas fa-question-circle"></i> Doubtful</div>
+                </div>
+                <div class="stat-card glass-card rejected">
+                    <div class="stat-number" id="rejectedCount">0</div>
+                    <div class="stat-label"><i class="fas fa-times-circle"></i> Rejected</div>
+                </div>
+                <div class="stat-card glass-card processed">
+                    <div class="stat-number" id="processedCount">0</div>
+                    <div class="stat-label"><i class="fas fa-file-alt"></i> Processed</div>
+                </div>
+            </div>
+
+            <!-- Progress -->
+            <div class="progress-container glass">
+                <div class="progress-bar" id="progressBar"></div>
+                <span class="progress-text" id="progressText">0%</span>
+            </div>
+
+            <!-- Filter & Downloads -->
+            <div class="filter-row">
+                <div class="filter-group">
+                    <label for="filterSelect"><i class="fas fa-filter"></i> Filter:</label>
+                    <select id="filterSelect" class="glass">
+                        <option value="all">📋 All</option>
+                        <option value="Accepted">✅ Accepted</option>
+                        <option value="Doubtful">🔄 Doubtful</option>
+                        <option value="Rejected">❌ Rejected</option>
+                    </select>
+                </div>
+                <!-- Clean download buttons: only CSV, with descriptive labels -->
+                <div class="download-group" id="downloadButtons" style="display: none;">
+                    <a href="#" id="csvAccepted" class="btn-download accepted"><i class="fas fa-download"></i> Accepted CSV</a>
+                    <a href="#" id="csvManual" class="btn-download manual"><i class="fas fa-download"></i> Doubtful CSV</a>
+                    <a href="#" id="csvRejected" class="btn-download rejected"><i class="fas fa-download"></i> Rejected CSV</a>
+                </div>
+            </div>
+
+            <!-- Table -->
+            <div class="table-wrapper glass">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Filename</th>
+                            <th>Decision</th>
+                            <th>Confidence</th>
+                            <th>Reason</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="resultsTableBody">
+                        <!-- rows inserted by JS -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ========== FOOTER ========== -->
+        <footer class="footer">
+            <p>
+                <i class="fas fa-shield-alt"></i> SmartScreen v3.0 – Powered by Google Gemini AI.
+                Your files are processed locally and never stored permanently.
+            </p>
+        </footer>
+    </div>
+
+    <script>
+        (function() {
+            // ---- Theme Toggle ----
+            const themeToggle = document.getElementById('themeToggle');
+            const themeIcon = document.getElementById('themeIcon');
+            const themeLabel = document.getElementById('themeLabel');
+            const html = document.documentElement;
+
+            const savedTheme = localStorage.getItem('theme') || 'dark';
+            html.setAttribute('data-theme', savedTheme);
+            updateThemeUI(savedTheme);
+
+            themeToggle.addEventListener('click', () => {
+                const current = html.getAttribute('data-theme');
+                const next = current === 'light' ? 'dark' : 'light';
+                html.setAttribute('data-theme', next);
+                localStorage.setItem('theme', next);
+                updateThemeUI(next);
+            });
+
+            function updateThemeUI(theme) {
+                if (theme === 'dark') {
+                    themeIcon.className = 'fas fa-moon';
+                    themeLabel.textContent = 'Dark';
+                } else {
+                    themeIcon.className = 'fas fa-sun';
+                    themeLabel.textContent = 'Light';
+                }
+            }
+
+            // ---- File name preview ----
+            document.getElementById('zipfile').addEventListener('change', function(e) {
+                const file = this.files[0];
+                document.getElementById('zipFileName').textContent = file ? file.name : 'No file chosen';
+            });
+            document.getElementById('reqfile').addEventListener('change', function(e) {
+                const file = this.files[0];
+                document.getElementById('reqFileName').textContent = file ? file.name : 'No file chosen';
+            });
+
+            // ---- Loading overlay ----
+            const loadingOverlay = document.getElementById('loadingOverlay');
+
+            // ---- Form submission ----
+            const form = document.getElementById('uploadForm');
+            const resultsArea = document.getElementById('resultsArea');
+            const tbody = document.getElementById('resultsTableBody');
+            const filterSelect = document.getElementById('filterSelect');
+
+            const acceptedCount = document.getElementById('acceptedCount');
+            const manualCount = document.getElementById('manualCount');
+            const rejectedCount = document.getElementById('rejectedCount');
+            const processedCount = document.getElementById('processedCount');
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+
+            const csvAccepted = document.getElementById('csvAccepted');
+            const csvManual = document.getElementById('csvManual');
+            const csvRejected = document.getElementById('csvRejected');
+            const downloadButtons = document.getElementById('downloadButtons');
+
+            const startBtn = document.getElementById('startBtn');
+            let allRows = [];
+            let firstResult = true;
+
+            function updateDownloadLinks() {
+                csvAccepted.href = '/csv/accepted';
+                csvManual.href = '/csv/manual';
+                csvRejected.href = '/csv/rejected';
+            }
+
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const formData = new FormData(form);
+
+                // Reset UI
+                resultsArea.style.display = 'block';
+                tbody.innerHTML = '';
+                allRows = [];
+                firstResult = true;
+                processedCount.textContent = '0';
+                acceptedCount.textContent = '0';
+                manualCount.textContent = '0';
+                rejectedCount.textContent = '0';
+                progressBar.style.width = '0%';
+                progressText.textContent = '0%';
+                downloadButtons.style.display = 'none';
+                startBtn.disabled = true;
+                startBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Processing...';
+                loadingOverlay.style.display = 'flex';
+
+                try {
+                    const response = await fetch('/process', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (!response.ok) {
+                        const errText = await response.text();
+                        throw new Error(errText || 'Unknown error');
+                    }
+
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true });
+
+                        const parts = buffer.split('\n\n');
+                        for (let i = 0; i < parts.length - 1; i++) {
+                            const part = parts[i];
+                            if (part.startsWith('data: ')) {
+                                try {
+                                    const event = JSON.parse(part.slice(6));
+                                    handleEvent(event);
+                                } catch (e) { console.error(e); }
+                            }
+                        }
+                        buffer = parts[parts.length - 1];
+                    }
+
+                } catch (error) {
+                    alert('❌ Error: ' + error.message);
+                } finally {
+                    startBtn.disabled = false;
+                    startBtn.innerHTML = '<i class="fas fa-play"></i> Start Screening';
+                    loadingOverlay.style.display = 'none';
+                }
+            });
+
+            function handleEvent(event) {
+                if (event.type === 'result') {
+                    if (firstResult) {
+                        loadingOverlay.style.display = 'none';
+                        firstResult = false;
+                    }
+
+                    processedCount.textContent = event.processed;
+                    acceptedCount.textContent = event.accepted;
+                    manualCount.textContent = event.manual;
+                    rejectedCount.textContent = event.rejected;
+                    const total = event.total || 1;
+                    const pct = Math.round((event.processed / total) * 100);
+                    progressBar.style.width = pct + '%';
+                    progressText.textContent = pct + '%';
+
+                    let displayDecision = event.decision;
+                    if (displayDecision === 'Manual Review') displayDecision = 'Doubtful';
+
+                    const rowData = {
+                        filename: event.filename,
+                        decision: displayDecision,
+                        confidence: event.confidence,
+                        reason: event.reason
+                    };
+                    allRows.push(rowData);
+                    renderRow(rowData);
+
+                    const rows = tbody.querySelectorAll('tr');
+                    if (rows.length) rows[rows.length - 1].scrollIntoView({ behavior: 'smooth', block: 'end' });
+
+                } else if (event.type === 'done') {
+                    processedCount.textContent = event.total;
+                    acceptedCount.textContent = event.accepted;
+                    manualCount.textContent = event.manual;
+                    rejectedCount.textContent = event.rejected;
+                    progressBar.style.width = '100%';
+                    progressText.textContent = '100%';
+
+                    updateDownloadLinks();
+                    downloadButtons.style.display = 'flex';
+                }
+            }
+
+            function renderRow(data) {
+                const row = document.createElement('tr');
+                row.dataset.decision = data.decision;
+                let badgeClass = '';
+                if (data.decision === 'Accepted') badgeClass = 'accepted';
+                else if (data.decision === 'Doubtful') badgeClass = 'manual';
+                else badgeClass = 'rejected';
+
+                let reviewButton = '';
+                if (data.decision === 'Doubtful') {
+                    const cvUrl = `/cv/manual/${encodeURIComponent(data.filename)}`;
+                    reviewButton = `<button class="btn-review" onclick="window.open('${cvUrl}', '_blank')"><i class="fas fa-eye"></i> Review</button>`;
+                }
+
+                row.innerHTML = `
+                    <td><i class="fas fa-file-pdf"></i> ${escapeHtml(data.filename)}</td>
+                    <td><span class="badge ${badgeClass}">${escapeHtml(data.decision)}</span></td>
+                    <td>${data.confidence}%</td>
+                    <td>${escapeHtml(data.reason)}</td>
+                    <td>${reviewButton}</td>
+                `;
+
+                const filterVal = filterSelect.value;
+                if (filterVal === 'all' || filterVal === data.decision) {
+                    row.style.display = '';
+                } else {
+                    row.style.display = 'none';
+                }
+                tbody.appendChild(row);
+            }
+
+            filterSelect.addEventListener('change', function() {
+                const val = this.value;
+                const rows = tbody.querySelectorAll('tr');
+                rows.forEach(row => {
+                    const decision = row.dataset.decision;
+                    if (val === 'all' || val === decision) {
+                        row.style.display = '';
+                    } else {
+                        row.style.display = 'none';
+                    }
+                });
+            });
+
+            function escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+        })();
+    </script>
+</body>
+</html>
