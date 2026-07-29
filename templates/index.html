@@ -4,11 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SmartScreen – AI CV Evaluator</title>
-    <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet" />
-    <!-- Font Awesome 6 (Free) -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
@@ -125,6 +123,12 @@
                 <span class="progress-text" id="progressText">0%</span>
             </div>
 
+            <!-- NEW: Requirements Display -->
+            <div id="requirementsDisplay" style="display: none;" class="requirements-section">
+                <h4><i class="fas fa-list-check"></i> Extracted Requirements</h4>
+                <div id="requirementsList" class="requirements-list"></div>
+            </div>
+
             <!-- Filter & Downloads -->
             <div class="filter-row">
                 <div class="filter-group">
@@ -136,7 +140,6 @@
                         <option value="Rejected">❌ Rejected</option>
                     </select>
                 </div>
-                <!-- Clean download buttons: only CSV, with descriptive labels -->
                 <div class="download-group" id="downloadButtons" style="display: none;">
                     <a href="#" id="csvAccepted" class="btn-download accepted"><i class="fas fa-download"></i> Accepted CSV</a>
                     <a href="#" id="csvManual" class="btn-download manual"><i class="fas fa-download"></i> Doubtful CSV</a>
@@ -233,6 +236,9 @@
             const csvRejected = document.getElementById('csvRejected');
             const downloadButtons = document.getElementById('downloadButtons');
 
+            const requirementsDisplay = document.getElementById('requirementsDisplay');
+            const requirementsList = document.getElementById('requirementsList');
+
             const startBtn = document.getElementById('startBtn');
             let allRows = [];
             let firstResult = true;
@@ -249,6 +255,8 @@
 
                 // Reset UI
                 resultsArea.style.display = 'block';
+                requirementsDisplay.style.display = 'none';
+                requirementsList.innerHTML = '';
                 tbody.innerHTML = '';
                 allRows = [];
                 firstResult = true;
@@ -306,6 +314,15 @@
             });
 
             function handleEvent(event) {
+                if (event.type === 'requirements') {
+                    // Show the extracted requirements
+                    requirementsDisplay.style.display = 'block';
+                    requirementsList.innerHTML = event.requirements.map(req =>
+                        `<span class="requirement-chip">${escapeHtml(req)}</span>`
+                    ).join('');
+                    return;
+                }
+
                 if (event.type === 'result') {
                     if (firstResult) {
                         loadingOverlay.style.display = 'none';

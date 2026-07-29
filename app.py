@@ -15,28 +15,19 @@ app = Flask(__name__)
 app.secret_key = 'supersecretkey'
 app.config['WORK_DIR'] = None
 
-# ---------- global storage for screening results ----------
-results = []  # each entry: {'filename', 'decision', 'confidence', 'reason'}
+results = []
 
-# ---------- Helper: extract criteria from Word doc using LLM ----------
 def extract_criteria_from_text(text):
-    """Use Gemini (same model as screening.py) to parse degree, qualification, and experience."""
+    """Extract a list of all hiring requirements from the recruiter's document."""
     prompt = f"""
-You are a recruiter assistant. Extract the following three hiring criteria from the text below:
-- Degree level (e.g., "Bachelor", "Master", "PhD", or "Any")
-- Qualification / major (e.g., "Computer Science", "MBBS", "Any")
-- Years of experience (as a number)
-
-Return a JSON object with keys: "degree_level", "qualification", "experience_years".
-If a criterion is not mentioned, use "Any" for degree/qualification and 0 for experience.
-Only respond with valid JSON, nothing else.
+Extract all hiring requirements from the text below. Return a JSON object with key "requirements" that is an array of strings. Each requirement should be a short, clear phrase (e.g., "Master's degree", "5+ years of experience", "Python proficiency", "Project management certification"). If no requirements are mentioned, return an empty array.
 
 TEXT:
 {text}
 """
     try:
         response = client.models.generate_content(
-            model='gemini-3.1-flash-lite',   # same model as in screening.py
+            model='gemini-3.1-flash-lite',
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -44,29 +35,22 @@ TEXT:
             ),
         )
         data = json.loads(response.text)
-        return {
-            'degree_level': data.get('degree_level', 'Any'),
-            'qualification': data.get('qualification', 'Any'),
-            'experience_years': int(data.get('experience_years', 0))
-        }
+        return data.get('requirements', [])
     except Exception as e:
-        raise Exception(f"Failed to extract criteria from Word document: {str(e)}")
+        raise Exception(f"Failed to extract requirements: {str(e)}")
 
-# ---------- Routes ----------
 @app.route('/', methods=['GET'])
 def index():
     return render_template('index.html')
 
 @app.route('/process', methods=['POST'])
 def process():
-    # 1. Get the uploaded ZIP file
     if 'zipfile' not in request.files:
         return Response("No ZIP file uploaded", status=400)
     zip_file = request.files['zipfile']
     if zip_file.filename == '':
         return Response("No ZIP file selected", status=400)
 
-    # 2. Get the uploaded requirements Word document
     if 'reqfile' not in request.files:
         return Response("No requirements document uploaded", status=400)
     req_file = request.files['reqfile']
@@ -75,7 +59,6 @@ def process():
     if not req_file.filename.lower().endswith('.docx'):
         return Response("Requirements file must be a .docx document", status=400)
 
-    # 3. Save and extract requirements from Word doc
     req_path = os.path.join(tempfile.gettempdir(), secure_filename(req_file.filename))
     req_file.save(req_path)
     try:
@@ -89,16 +72,13 @@ def process():
     if not req_text.strip():
         return Response("Requirements document is empty", status=400)
 
-    # 4. Use Gemini to extract criteria (same model as screening.py)
     try:
-        criteria = extract_criteria_from_text(req_text)
-        degree = criteria['degree_level']
-        qualification = criteria['qualification']
-        experience = criteria['experience_years']
+        requirements = extract_criteria_from_text(req_text)
+        if not requirements:
+            return Response("No requirements found in the document. Please ensure it contains clear hiring criteria.", status=400)
     except Exception as e:
         return Response(str(e), status=400)
 
-    # 5. Save the ZIP, extract to temporary work dir
     zip_path = os.path.join(tempfile.gettempdir(), secure_filename(zip_file.filename))
     zip_file.save(zip_path)
 
@@ -116,12 +96,13 @@ def process():
         os.remove(zip_path)
 
     app.config['WORK_DIR'] = work_dir
-
-    # Clear previous results
     results.clear()
 
     def generate():
-        for event in process_cvs_stream(cvs_dir, degree, qualification, experience):
+        # First, send the requirements list as an event
+        yield f"data: {json.dumps({'type': 'requirements', 'requirements': requirements})}\n\n"
+
+        for event in process_cvs_stream(cvs_dir, requirements):
             if event.get('type') == 'result':
                 results.append({
                     'filename': event.get('filename', ''),
@@ -133,6 +114,9 @@ def process():
 
     return Response(stream_with_context(generate()), mimetype="text/event-stream")
 
+# ---------- The rest of the routes (download, CSV, serve CV) remain identical ----------
+# (They are the same as in the previous version – I keep them below for completeness.)
+
 @app.route('/download/<folder>')
 def download_zip(folder):
     if folder not in ['accepted', 'manual', 'rejected']:
@@ -140,7 +124,7 @@ def download_zip(folder):
     work_dir = app.config.get('WORK_DIR')
     if not work_dir:
         return "No batch processed yet", 400
-    source_dir = os.path.join(work_dir, 'cvs', folder)   # <-- fixed path
+    source_dir = os.path.join(work_dir, 'cvs', folder)
     if not os.path.exists(source_dir):
         return f"Folder '{folder}' not found", 404
 
@@ -155,9 +139,7 @@ def download_zip(folder):
 
     return send_file(zip_path, as_attachment=True, download_name=zip_filename)
 
-# ---------- CSV download endpoints ----------
 def generate_csv(data, filename):
-    """Generate CSV from a list of result dicts and stream it."""
     if not data:
         return "No candidates in this category", 404
 
@@ -194,7 +176,6 @@ def csv_rejected():
     rejected = [r for r in results if r.get('decision') == 'Rejected']
     return generate_csv(rejected, 'rejected_candidates.csv')
 
-# ---------- Serve individual CV for review (with fallback search) ----------
 @app.route('/cv/<folder>/<filename>')
 def serve_cv(folder, filename):
     if folder not in ['accepted', 'manual', 'rejected']:
@@ -203,14 +184,12 @@ def serve_cv(folder, filename):
     if not work_dir:
         return "No batch processed", 404
 
-    # Prevent path traversal
     safe_filename = os.path.basename(filename)
-    base_folder = os.path.join(work_dir, 'cvs', folder)   # <-- fixed path
+    base_folder = os.path.join(work_dir, 'cvs', folder)
     direct_path = os.path.join(base_folder, safe_filename)
     if os.path.exists(direct_path):
         return send_file(direct_path)
 
-    # Fallback: recursive search inside the folder
     for root, dirs, files in os.walk(base_folder):
         if safe_filename in files:
             file_path = os.path.join(root, safe_filename)
