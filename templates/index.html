@@ -39,6 +39,7 @@
                 Upload a ZIP of CVs and a Word document with your hiring criteria.
                 Our AI will evaluate each CV and sort them into <strong>Accepted</strong>,
                 <strong>Doubtful</strong> (needs human review), or <strong>Rejected</strong>.
+                You can select one or more roles to screen against.
             </p>
         </section>
 
@@ -86,9 +87,9 @@
                     <div class="step-number">3</div>
                     <div class="step-content">
                         <h3><i class="fas fa-rocket"></i> Start Screening</h3>
-                        <p>Once both files are uploaded, click the button below. The process may take a few minutes depending on the number of CVs.</p>
+                        <p>Once both files are uploaded, click the button below to extract roles and prepare for screening.</p>
                         <button type="submit" class="btn glow" id="startBtn">
-                            <i class="fas fa-play"></i> Start Screening
+                            <i class="fas fa-play"></i> Extract Roles & Prepare
                         </button>
                     </div>
                 </div>
@@ -123,21 +124,56 @@
                 <span class="progress-text" id="progressText">0%</span>
             </div>
 
-            <!-- NEW: Requirements Display -->
-            <div id="requirementsDisplay" style="display: none;" class="requirements-section">
-                <h4><i class="fas fa-list-check"></i> Extracted Requirements</h4>
-                <div id="requirementsList" class="requirements-list"></div>
+            <!-- ===== ROLE SELECTION (Multi-Select) ===== -->
+            <div id="roleSelection" style="display: none;" class="role-section">
+                <h4><i class="fas fa-briefcase"></i> Select Roles to Screen</h4>
+                <div class="role-card-container" id="roleCardContainer">
+                    <!-- role cards will be inserted here -->
+                </div>
+                <div class="role-actions">
+                    <button id="screenSelectedBtn" class="btn-run-role"><i class="fas fa-play"></i> Screen for Selected Roles</button>
+                    <button id="selectAllRolesBtn" class="btn-ghost">Select All</button>
+                    <button id="deselectAllRolesBtn" class="btn-ghost">Deselect All</button>
+                </div>
+                <p class="role-hint">Select one or more roles, then click "Screen for Selected Roles" to start screening.</p>
+            </div>
+
+            <!-- ===== Requirements Display (shown inside role cards) ===== -->
+
+            <!-- ===== Speech Controls ===== -->
+            <div id="speechControls" style="display: none;" class="speech-controls">
+                <button id="readAllBtn" class="btn-speech-control"><i class="fas fa-play"></i> Read All</button>
+                <button id="stopSpeechBtn" class="btn-speech-control stop"><i class="fas fa-stop"></i> Stop</button>
+                <div class="speech-speed">
+                    <label for="speedSlider"><i class="fas fa-tachometer-alt"></i> Speed</label>
+                    <input type="range" id="speedSlider" min="0.5" max="2" step="0.1" value="1" />
+                    <span id="speedLabel">1.0×</span>
+                </div>
+                <span id="speechStatus" class="speech-status">Ready</span>
+            </div>
+
+            <!-- ===== NEW: Role Summary & Filters ===== -->
+            <div id="roleSummary" style="display: none;" class="role-summary">
+                <!-- populated by JS with counts per role -->
             </div>
 
             <!-- Filter & Downloads -->
             <div class="filter-row">
                 <div class="filter-group">
-                    <label for="filterSelect"><i class="fas fa-filter"></i> Filter:</label>
+                    <label for="filterSelect"><i class="fas fa-filter"></i> Decision:</label>
                     <select id="filterSelect" class="glass">
                         <option value="all">📋 All</option>
                         <option value="Accepted">✅ Accepted</option>
                         <option value="Doubtful">🔄 Doubtful</option>
                         <option value="Rejected">❌ Rejected</option>
+                    </select>
+                </div>
+                <!-- NEW: Role filter dropdown -->
+                <div class="filter-group">
+                    <label for="roleFilterSelect"><i class="fas fa-tag"></i> Role:</label>
+                    <select id="roleFilterSelect" class="glass">
+                        <option value="all">📋 All Roles</option>
+                        <!-- options populated by JS -->
                     </select>
                 </div>
                 <div class="download-group" id="downloadButtons" style="display: none;">
@@ -152,6 +188,7 @@
                 <table>
                     <thead>
                         <tr>
+                            <th>Role</th>
                             <th>Filename</th>
                             <th>Decision</th>
                             <th>Confidence</th>
@@ -176,6 +213,138 @@
     </div>
 
     <script>
+        // ---- Global speech variables ----
+        let currentAudio = null;
+        let isSpeakingAll = false;
+        let speechQueue = [];
+        let speechTimeout = null;
+
+        // ---- Main speak function (OpenAI TTS via Flask) ----
+        async function speakText(text, callback) {
+            if (currentAudio) {
+                currentAudio.pause();
+                currentAudio = null;
+            }
+
+            const voice = 'shimmer';
+            const speed = parseFloat(document.getElementById('speedSlider').value);
+
+            try {
+                console.log(`🎤 Speaking with voice: ${voice}, speed: ${speed}`);
+                const response = await fetch('/speak', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text, voice, speed })
+                });
+
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.error || 'TTS API error');
+                }
+
+                const audioBlob = await response.blob();
+                const audioUrl = URL.createObjectURL(audioBlob);
+                const audio = new Audio(audioUrl);
+                currentAudio = audio;
+                audio.onended = () => {
+                    URL.revokeObjectURL(audioUrl);
+                    currentAudio = null;
+                    if (callback) callback();
+                };
+                await audio.play();
+            } catch (error) {
+                console.error('OpenAI TTS error:', error);
+                fallbackSpeakText(text, callback);
+            }
+        }
+
+        // ---- Fallback: browser's built‑in TTS ----
+        function fallbackSpeakText(text, callback) {
+            if (!window.speechSynthesis) {
+                if (callback) callback();
+                return;
+            }
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = parseFloat(document.getElementById('speedSlider').value);
+            utterance.pitch = 1;
+            utterance.lang = 'en-US';
+            if (callback) utterance.onend = callback;
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // ---- Stop speech ----
+        function stopSpeech() {
+            if (currentAudio) {
+                currentAudio.pause();
+                currentAudio = null;
+            }
+            window.speechSynthesis.cancel();
+            isSpeakingAll = false;
+            speechQueue = [];
+            clearTimeout(speechTimeout);
+            document.getElementById('speechStatus').textContent = 'Stopped';
+            document.querySelectorAll('#resultsTableBody tr').forEach(row => row.classList.remove('speaking'));
+            document.getElementById('readAllBtn').innerHTML = '<i class="fas fa-play"></i> Read All';
+        }
+
+        // ---- Speak all rows ----
+        function speakAll() {
+            if (isSpeakingAll) {
+                stopSpeech();
+                return;
+            }
+            const rows = document.querySelectorAll('#resultsTableBody tr');
+            if (rows.length === 0) {
+                document.getElementById('speechStatus').textContent = 'No results to read.';
+                return;
+            }
+            speechQueue = [];
+            rows.forEach(row => {
+                const role = row.querySelector('.role-cell')?.textContent || '';
+                const decision = row.querySelector('.badge')?.textContent || '';
+                const reasonCell = row.cells[4];
+                const reason = reasonCell ? reasonCell.textContent.trim() : '';
+                const text = `Role ${role}: ${decision}: ${reason}`;
+                if (text) {
+                    speechQueue.push({ text, row });
+                }
+            });
+            if (speechQueue.length === 0) {
+                document.getElementById('speechStatus').textContent = 'Nothing to read.';
+                return;
+            }
+            isSpeakingAll = true;
+            document.getElementById('readAllBtn').innerHTML = '<i class="fas fa-pause"></i> Stop';
+            document.getElementById('speechStatus').textContent = `Speaking: 1 of ${speechQueue.length}`;
+            speakNextInQueue();
+        }
+
+        function speakNextInQueue() {
+            if (!isSpeakingAll || speechQueue.length === 0) {
+                isSpeakingAll = false;
+                document.getElementById('readAllBtn').innerHTML = '<i class="fas fa-play"></i> Read All';
+                document.getElementById('speechStatus').textContent = 'Done';
+                document.querySelectorAll('#resultsTableBody tr').forEach(r => r.classList.remove('speaking'));
+                return;
+            }
+            const item = speechQueue.shift();
+            const row = item.row;
+            document.querySelectorAll('#resultsTableBody tr').forEach(r => r.classList.remove('speaking'));
+            if (row) row.classList.add('speaking');
+
+            const total = document.querySelectorAll('#resultsTableBody tr').length;
+            const current = total - speechQueue.length;
+            document.getElementById('speechStatus').textContent = `Speaking: ${current} of ${total}`;
+
+            speakText(item.text, () => {
+                speechTimeout = setTimeout(() => {
+                    speakNextInQueue();
+                }, 300);
+            });
+        }
+
+        // ---- Main IIFE ----
         (function() {
             // ---- Theme Toggle ----
             const themeToggle = document.getElementById('themeToggle');
@@ -223,6 +392,7 @@
             const resultsArea = document.getElementById('resultsArea');
             const tbody = document.getElementById('resultsTableBody');
             const filterSelect = document.getElementById('filterSelect');
+            const roleFilterSelect = document.getElementById('roleFilterSelect');
 
             const acceptedCount = document.getElementById('acceptedCount');
             const manualCount = document.getElementById('manualCount');
@@ -236,12 +406,35 @@
             const csvRejected = document.getElementById('csvRejected');
             const downloadButtons = document.getElementById('downloadButtons');
 
-            const requirementsDisplay = document.getElementById('requirementsDisplay');
-            const requirementsList = document.getElementById('requirementsList');
+            // Role selection elements
+            const roleSelection = document.getElementById('roleSelection');
+            const roleCardContainer = document.getElementById('roleCardContainer');
+            const screenSelectedBtn = document.getElementById('screenSelectedBtn');
+            const selectAllBtn = document.getElementById('selectAllRolesBtn');
+            const deselectAllBtn = document.getElementById('deselectAllRolesBtn');
+
+            // Role summary
+            const roleSummary = document.getElementById('roleSummary');
 
             const startBtn = document.getElementById('startBtn');
             let allRows = [];
             let firstResult = true;
+            let storedFormData = null;
+            let allRolesData = {}; // store role -> requirements
+
+            // Speech controls
+            const speechControls = document.getElementById('speechControls');
+            const readAllBtn = document.getElementById('readAllBtn');
+            const stopSpeechBtn = document.getElementById('stopSpeechBtn');
+            const speedSlider = document.getElementById('speedSlider');
+            const speedLabel = document.getElementById('speedLabel');
+
+            speedSlider.addEventListener('input', function() {
+                speedLabel.textContent = this.value + '×';
+            });
+
+            stopSpeechBtn.addEventListener('click', stopSpeech);
+            readAllBtn.addEventListener('click', speakAll);
 
             function updateDownloadLinks() {
                 csvAccepted.href = '/csv/accepted';
@@ -249,14 +442,77 @@
                 csvRejected.href = '/csv/rejected';
             }
 
-            form.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const formData = new FormData(form);
+            // ---- Build role cards ----
+            function buildRoleCards(rolesDict) {
+                roleCardContainer.innerHTML = '';
+                for (const [role, reqs] of Object.entries(rolesDict)) {
+                    const card = document.createElement('div');
+                    card.className = 'role-card glass-card';
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.className = 'role-checkbox';
+                    checkbox.value = role;
+                    checkbox.id = `role-${role.replace(/\s/g, '-')}`;
+                    const label = document.createElement('label');
+                    label.htmlFor = checkbox.id;
+                    label.innerHTML = `<strong>${role}</strong>`;
+                    const reqList = document.createElement('div');
+                    reqList.className = 'role-requirements';
+                    reqList.innerHTML = reqs.map(r => `<span class="requirement-chip">${escapeHtml(r)}</span>`).join('');
+                    card.appendChild(checkbox);
+                    card.appendChild(label);
+                    card.appendChild(reqList);
+                    roleCardContainer.appendChild(card);
+                }
+                selectAllBtn.onclick = function() {
+                    document.querySelectorAll('.role-checkbox').forEach(cb => cb.checked = true);
+                };
+                deselectAllBtn.onclick = function() {
+                    document.querySelectorAll('.role-checkbox').forEach(cb => cb.checked = false);
+                };
+            }
 
+            // ---- Update role summary and role filter dropdown ----
+            function updateRoleSummaryAndFilter() {
+                // Count rows per role
+                const counts = {};
+                allRows.forEach(row => {
+                    const role = row.role;
+                    counts[role] = (counts[role] || 0) + 1;
+                });
+                // Build summary
+                roleSummary.innerHTML = '';
+                const roles = Object.keys(counts);
+                if (roles.length > 0) {
+                    const summaryHtml = roles.map(role =>
+                        `<span class="role-count-chip"><i class="fas fa-tag"></i> ${role}: <strong>${counts[role]}</strong> results</span>`
+                    ).join(' ');
+                    roleSummary.innerHTML = summaryHtml;
+                    roleSummary.style.display = 'flex';
+                } else {
+                    roleSummary.style.display = 'none';
+                }
+
+                // Populate role filter dropdown
+                roleFilterSelect.innerHTML = '';
+                const allOpt = document.createElement('option');
+                allOpt.value = 'all';
+                allOpt.textContent = '📋 All Roles';
+                roleFilterSelect.appendChild(allOpt);
+                roles.forEach(role => {
+                    const opt = document.createElement('option');
+                    opt.value = role;
+                    opt.textContent = role;
+                    roleFilterSelect.appendChild(opt);
+                });
+            }
+
+            // ---- Main extraction function (first step) ----
+            async function extractRoles(formData) {
                 // Reset UI
                 resultsArea.style.display = 'block';
-                requirementsDisplay.style.display = 'none';
-                requirementsList.innerHTML = '';
+                roleSelection.style.display = 'none';
+                speechControls.style.display = 'none';
                 tbody.innerHTML = '';
                 allRows = [];
                 firstResult = true;
@@ -268,8 +524,89 @@
                 progressText.textContent = '0%';
                 downloadButtons.style.display = 'none';
                 startBtn.disabled = true;
-                startBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Processing...';
+                startBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Extracting roles...';
                 loadingOverlay.style.display = 'flex';
+                stopSpeech();
+                roleSummary.style.display = 'none';
+
+                try {
+                    formData.append('extract_only', 'true');
+                    const response = await fetch('/process', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (!response.ok) {
+                        const errText = await response.text();
+                        throw new Error(errText || 'Unknown error');
+                    }
+
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true });
+
+                        const parts = buffer.split('\n\n');
+                        for (let i = 0; i < parts.length - 1; i++) {
+                            const part = parts[i];
+                            if (part.startsWith('data: ')) {
+                                try {
+                                    const event = JSON.parse(part.slice(6));
+                                    handleExtractionEvent(event);
+                                } catch (e) { console.error('Parse error:', e); }
+                            }
+                        }
+                        buffer = parts[parts.length - 1];
+                    }
+
+                } catch (error) {
+                    alert('❌ Error: ' + error.message);
+                } finally {
+                    startBtn.disabled = false;
+                    startBtn.innerHTML = '<i class="fas fa-play"></i> Extract Roles & Prepare';
+                    loadingOverlay.style.display = 'none';
+                }
+            }
+
+            function handleExtractionEvent(event) {
+                if (event.type === 'roles') {
+                    // We have roles
+                    return;
+                }
+                if (event.type === 'requirements') {
+                    allRolesData = event.requirements;
+                    buildRoleCards(allRolesData);
+                    roleSelection.style.display = 'block';
+                    storedFormData = new FormData(document.getElementById('uploadForm'));
+                    storedFormData.delete('extract_only');
+                    storedFormData.delete('selected_roles');
+                }
+                if (event.type === 'roles_extracted') {
+                    console.log('Roles extracted successfully.');
+                }
+            }
+
+            // ---- Screening function (second step) ----
+            async function runScreening(formData) {
+                tbody.innerHTML = '';
+                allRows = [];
+                firstResult = true;
+                processedCount.textContent = '0';
+                acceptedCount.textContent = '0';
+                manualCount.textContent = '0';
+                rejectedCount.textContent = '0';
+                progressBar.style.width = '0%';
+                progressText.textContent = '0%';
+                downloadButtons.style.display = 'none';
+                startBtn.disabled = true;
+                startBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Screening...';
+                loadingOverlay.style.display = 'flex';
+                stopSpeech();
+                roleSummary.style.display = 'none';
 
                 try {
                     const response = await fetch('/process', {
@@ -297,8 +634,8 @@
                             if (part.startsWith('data: ')) {
                                 try {
                                     const event = JSON.parse(part.slice(6));
-                                    handleEvent(event);
-                                } catch (e) { console.error(e); }
+                                    handleScreeningEvent(event);
+                                } catch (e) { console.error('Parse error:', e); }
                             }
                         }
                         buffer = parts[parts.length - 1];
@@ -308,106 +645,142 @@
                     alert('❌ Error: ' + error.message);
                 } finally {
                     startBtn.disabled = false;
-                    startBtn.innerHTML = '<i class="fas fa-play"></i> Start Screening';
+                    startBtn.innerHTML = '<i class="fas fa-play"></i> Extract Roles & Prepare';
                     loadingOverlay.style.display = 'none';
                 }
-            });
+            }
 
-            function handleEvent(event) {
-                if (event.type === 'requirements') {
-                    // Show the extracted requirements
-                    requirementsDisplay.style.display = 'block';
-                    requirementsList.innerHTML = event.requirements.map(req =>
-                        `<span class="requirement-chip">${escapeHtml(req)}</span>`
-                    ).join('');
+            function handleScreeningEvent(event) {
+                if (event.type === 'roles' || event.type === 'requirements') {
                     return;
                 }
-
                 if (event.type === 'result') {
                     if (firstResult) {
                         loadingOverlay.style.display = 'none';
                         firstResult = false;
+                        speechControls.style.display = 'flex';
                     }
 
-                    processedCount.textContent = event.processed;
-                    acceptedCount.textContent = event.accepted;
-                    manualCount.textContent = event.manual;
-                    rejectedCount.textContent = event.rejected;
-                    const total = event.total || 1;
-                    const pct = Math.round((event.processed / total) * 100);
-                    progressBar.style.width = pct + '%';
-                    progressText.textContent = pct + '%';
-
-                    let displayDecision = event.decision;
-                    if (displayDecision === 'Manual Review') displayDecision = 'Doubtful';
-
-                    const rowData = {
+                    allRows.push({
+                        role: event.role,
                         filename: event.filename,
-                        decision: displayDecision,
+                        decision: event.decision,
                         confidence: event.confidence,
                         reason: event.reason
-                    };
-                    allRows.push(rowData);
-                    renderRow(rowData);
+                    });
+                    updateStats();
+                    renderRow(event);
+                    // Update role summary and filter dropdown
+                    updateRoleSummaryAndFilter();
 
                     const rows = tbody.querySelectorAll('tr');
                     if (rows.length) rows[rows.length - 1].scrollIntoView({ behavior: 'smooth', block: 'end' });
-
                 } else if (event.type === 'done') {
-                    processedCount.textContent = event.total;
-                    acceptedCount.textContent = event.accepted;
-                    manualCount.textContent = event.manual;
-                    rejectedCount.textContent = event.rejected;
+                    // per-role done
+                } else if (event.type === 'all_done') {
                     progressBar.style.width = '100%';
                     progressText.textContent = '100%';
-
                     updateDownloadLinks();
                     downloadButtons.style.display = 'flex';
+                    document.getElementById('speechStatus').textContent = 'Done';
                 }
+            }
+
+            function updateStats() {
+                let accepted = 0, manual = 0, rejected = 0;
+                allRows.forEach(row => {
+                    if (row.decision === 'Accepted') accepted++;
+                    else if (row.decision === 'Manual Review') manual++;
+                    else rejected++;
+                });
+                acceptedCount.textContent = accepted;
+                manualCount.textContent = manual;
+                rejectedCount.textContent = rejected;
+                processedCount.textContent = allRows.length;
             }
 
             function renderRow(data) {
                 const row = document.createElement('tr');
                 row.dataset.decision = data.decision;
+                row.dataset.role = data.role;
                 let badgeClass = '';
                 if (data.decision === 'Accepted') badgeClass = 'accepted';
-                else if (data.decision === 'Doubtful') badgeClass = 'manual';
+                else if (data.decision === 'Manual Review') badgeClass = 'manual';
                 else badgeClass = 'rejected';
 
                 let reviewButton = '';
-                if (data.decision === 'Doubtful') {
+                if (data.decision === 'Manual Review') {
                     const cvUrl = `/cv/manual/${encodeURIComponent(data.filename)}`;
                     reviewButton = `<button class="btn-review" onclick="window.open('${cvUrl}', '_blank')"><i class="fas fa-eye"></i> Review</button>`;
                 }
 
+                const speakTextContent = `Role ${data.role}: ${data.decision}: ${data.reason}`;
+                const speakButton = `<button class="btn-speak" onclick="speakText('${escapeHtml(speakTextContent)}')" title="Read aloud"><i class="fas fa-volume-up"></i></button>`;
+
                 row.innerHTML = `
+                    <td class="role-cell"><i class="fas fa-tag"></i> ${escapeHtml(data.role)}</td>
                     <td><i class="fas fa-file-pdf"></i> ${escapeHtml(data.filename)}</td>
                     <td><span class="badge ${badgeClass}">${escapeHtml(data.decision)}</span></td>
                     <td>${data.confidence}%</td>
                     <td>${escapeHtml(data.reason)}</td>
-                    <td>${reviewButton}</td>
+                    <td>${reviewButton} ${speakButton}</td>
                 `;
 
-                const filterVal = filterSelect.value;
-                if (filterVal === 'all' || filterVal === data.decision) {
-                    row.style.display = '';
-                } else {
-                    row.style.display = 'none';
-                }
+                applyFilters(row);
                 tbody.appendChild(row);
             }
 
+            // ---- Apply both decision and role filters ----
+            function applyFilters(row) {
+                const decisionVal = filterSelect.value;
+                const roleVal = roleFilterSelect.value;
+                const rowDecision = row.dataset.decision;
+                const rowRole = row.dataset.role;
+                let show = true;
+                if (decisionVal !== 'all' && decisionVal !== rowDecision) show = false;
+                if (roleVal !== 'all' && roleVal !== rowRole) show = false;
+                row.style.display = show ? '' : 'none';
+            }
+
+            // ---- Filter handlers ----
             filterSelect.addEventListener('change', function() {
-                const val = this.value;
                 const rows = tbody.querySelectorAll('tr');
-                rows.forEach(row => {
-                    const decision = row.dataset.decision;
-                    if (val === 'all' || val === decision) {
-                        row.style.display = '';
-                    } else {
-                        row.style.display = 'none';
-                    }
+                rows.forEach(row => applyFilters(row));
+            });
+
+            roleFilterSelect.addEventListener('change', function() {
+                const rows = tbody.querySelectorAll('tr');
+                rows.forEach(row => applyFilters(row));
+            });
+
+            // ---- Form submit for extraction ----
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const formData = new FormData(form);
+                await extractRoles(formData);
+            });
+
+            // ---- Screen selected roles ----
+            screenSelectedBtn.addEventListener('click', async function() {
+                const checkedBoxes = document.querySelectorAll('.role-checkbox:checked');
+                if (checkedBoxes.length === 0) {
+                    alert('Please select at least one role.');
+                    return;
+                }
+                if (!storedFormData) {
+                    alert('Please upload files first (click "Extract Roles & Prepare").');
+                    return;
+                }
+                const selectedRoles = Array.from(checkedBoxes).map(cb => cb.value);
+                const newFormData = new FormData();
+                for (let [key, value] of storedFormData.entries()) {
+                    newFormData.append(key, value);
+                }
+                newFormData.delete('selected_roles');
+                selectedRoles.forEach(role => {
+                    newFormData.append('selected_roles', role);
                 });
+                await runScreening(newFormData);
             });
 
             function escapeHtml(text) {
@@ -415,6 +788,7 @@
                 div.textContent = text;
                 return div.innerHTML;
             }
+
         })();
     </script>
 </body>

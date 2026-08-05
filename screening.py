@@ -10,7 +10,7 @@ from google.genai import types
 
 # --- Gemini Setup ---
 try:
-    API_KEY = "ENter_YOur_APi"   # <-- Replace with your valid API key
+    API_KEY = "Enter_Your_API"   # <-- Replace with your valid API key
     client = genai.Client(api_key=API_KEY.strip())
 except Exception:
     print("⚠️ WARNING: 'GEMINI_API_KEY' not properly initialized.")
